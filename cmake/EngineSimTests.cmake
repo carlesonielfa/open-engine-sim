@@ -24,6 +24,7 @@ add_executable(engine-sim-core-tests
     test/synthesizer_tests.cpp
     test/text_renderer_test.cpp
     test/vehicle_brake_test.cpp
+    test/brake_driveline_test.cpp
     test/authored_mesh_library_test.cpp
     test/engine_catalog_test.cpp
     src/text_renderer.cpp
