@@ -133,6 +133,7 @@ class EngineSimApplication {
 
         double m_clutchPressure = 1.0;
         double m_targetClutchPressure = 1.0;
+        double m_brakePedal = 0.0;
         int m_lastMouseWheel = 0;
 
     protected:

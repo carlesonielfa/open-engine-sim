@@ -831,15 +831,15 @@ void EngineSimApplication::processEngineInput(float dt) {
         log(message);
     };
     if (m_platform->isKeyDown(DesktopKey::Z)) {
-        updateAudio([&](auto &p) { p.volume = clamp(p.volume + wheel * (fineControl ? 0.001 : 0.01) * dt); }, "[Z] - volume");
+        updateAudio([&](auto &p) { p.volume = clamp(p.volume + wheel * (fineControl ? 0.001 : 0.01)); }, "[Z] - volume");
     } else if (m_platform->isKeyDown(DesktopKey::X)) {
-        updateAudio([&](auto &p) { p.convolution = clamp(p.convolution + wheel * (fineControl ? 0.001 : 0.01) * dt); }, "[X] - convolution");
+        updateAudio([&](auto &p) { p.convolution = clamp(p.convolution + wheel * (fineControl ? 0.001 : 0.01)); }, "[X] - convolution");
     } else if (m_platform->isKeyDown(DesktopKey::C)) {
-        updateAudio([&](auto &p) { p.dF_F_mix = clamp(p.dF_F_mix + wheel * (fineControl ? 0.00001 : 0.001) * dt); }, "[C] - high frequency gain");
+        updateAudio([&](auto &p) { p.dF_F_mix = clamp(p.dF_F_mix + wheel * (fineControl ? 0.00001 : 0.001)); }, "[C] - high frequency gain");
     } else if (m_platform->isKeyDown(DesktopKey::V)) {
-        updateAudio([&](auto &p) { p.airNoise = clamp(p.airNoise + wheel * (fineControl ? 0.001 : 0.01) * dt); }, "[V] - low frequency noise");
+        updateAudio([&](auto &p) { p.airNoise = clamp(p.airNoise + wheel * (fineControl ? 0.001 : 0.01)); }, "[V] - low frequency noise");
     } else if (m_platform->isKeyDown(DesktopKey::B)) {
-        updateAudio([&](auto &p) { p.inputSampleNoise = clamp(p.inputSampleNoise + wheel * (fineControl ? 0.001 : 0.01) * dt); }, "[B] - high frequency noise");
+        updateAudio([&](auto &p) { p.inputSampleNoise = clamp(p.inputSampleNoise + wheel * (fineControl ? 0.001 : 0.01)); }, "[B] - high frequency noise");
     } else if (m_platform->isKeyDown(DesktopKey::N)) {
         m_simulator->setSimulationFrequency(clamp(m_simulator->getSimulationFrequency()
             + wheel * (fineControl ? 10.0 : 100.0) * dt, 400.0, 400000.0));
@@ -868,7 +868,8 @@ void EngineSimApplication::processEngineInput(float dt) {
     if (m_platform->wasKeyPressed(DesktopKey::Up)) changeGear(1);
     if (m_platform->wasKeyPressed(DesktopKey::Down)) changeGear(-1);
 
-    if (m_platform->isKeyDown(DesktopKey::T)) m_targetClutchPressure -= 0.2 * dt;
+    // T is the brake pedal, so the gradual clutch release moved to Left.
+    if (m_platform->isKeyDown(DesktopKey::Left)) m_targetClutchPressure -= 0.2 * dt;
     else if (m_platform->isKeyDown(DesktopKey::U)) m_targetClutchPressure += 0.2 * dt;
     else if (m_platform->isKeyDown(DesktopKey::Space)) m_targetClutchPressure = 0.0;
     else if (!m_platform->isKeyDown(DesktopKey::Y)) m_targetClutchPressure = 1.0;
@@ -877,6 +878,14 @@ void EngineSimApplication::processEngineInput(float dt) {
     const double clutchS = dt / (dt + clutchRC);
     m_clutchPressure = m_clutchPressure * (1 - clutchS) + m_targetClutchPressure * clutchS;
     m_simulator->getTransmission()->setClutchPressure(m_clutchPressure);
+
+    // The pedal rises quickly enough to feel responsive and releases faster,
+    // but never jumps, so the brake torque cannot shock the driveline.
+    const double brakeTarget = m_platform->isKeyDown(DesktopKey::T) ? 1.0 : 0.0;
+    const double brakeRate = (brakeTarget > m_brakePedal ? 1.5 : 4.0) * dt;
+    m_brakePedal += clamp(brakeTarget - m_brakePedal, -brakeRate, brakeRate);
+    m_brakePedal = clamp(m_brakePedal);
+    if (m_simulator->getVehicle() != nullptr) m_simulator->getVehicle()->setBrakeInput(m_brakePedal);
 
     if (m_simulator->m_dyno.m_enabled && !m_simulator->m_dyno.m_hold) {
         m_dynoSpeed = m_simulator->getFilteredDynoTorque() > units::torque(1.0, units::ft_lb)
@@ -1060,6 +1069,7 @@ void EngineSimApplication::loadEngine(Engine *engine, Vehicle *vehicle, Transmis
     m_touchStarterHeld = false;
     m_clutchPressure = 0.0;
     m_targetClutchPressure = 0.0;
+    m_brakePedal = 0.0;
     m_dynoSpeed = 0.0;
 #if defined(__ANDROID__)
     checkpointAndroidMr("LOAD ENGINE 3/10 | estado antigo destruido; instalando novo engine");
