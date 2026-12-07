@@ -1,6 +1,7 @@
 #ifndef ATG_ENGINE_SIM_ENGINE_SIM_APPLICATION_H
 #define ATG_ENGINE_SIM_ENGINE_SIM_APPLICATION_H
 
+#include "brake_pedal.h"
 #include "geometry_generator.h"
 #include "simulator.h"
 #include "engine.h"
@@ -133,7 +134,7 @@ class EngineSimApplication {
 
         double m_clutchPressure = 1.0;
         double m_targetClutchPressure = 1.0;
-        double m_brakePedal = 0.0;
+        BrakePedal m_brakePedal;
         int m_lastMouseWheel = 0;
 
     protected:

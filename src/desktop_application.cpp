@@ -879,13 +879,9 @@ void EngineSimApplication::processEngineInput(float dt) {
     m_clutchPressure = m_clutchPressure * (1 - clutchS) + m_targetClutchPressure * clutchS;
     m_simulator->getTransmission()->setClutchPressure(m_clutchPressure);
 
-    // The pedal rises quickly enough to feel responsive and releases faster,
-    // but never jumps, so the brake torque cannot shock the driveline.
-    const double brakeTarget = m_platform->isKeyDown(DesktopKey::T) ? 1.0 : 0.0;
-    const double brakeRate = (brakeTarget > m_brakePedal ? 1.5 : 4.0) * dt;
-    m_brakePedal += clamp(brakeTarget - m_brakePedal, -brakeRate, brakeRate);
-    m_brakePedal = clamp(m_brakePedal);
-    if (m_simulator->getVehicle() != nullptr) m_simulator->getVehicle()->setBrakeInput(m_brakePedal);
+    // The pedal ramps in time, so the brake torque never jumps in one frame.
+    m_brakePedal.update(m_platform->isKeyDown(DesktopKey::T), dt);
+    if (m_simulator->getVehicle() != nullptr) m_simulator->getVehicle()->setBrakeInput(m_brakePedal.value());
 
     if (m_simulator->m_dyno.m_enabled && !m_simulator->m_dyno.m_hold) {
         m_dynoSpeed = m_simulator->getFilteredDynoTorque() > units::torque(1.0, units::ft_lb)
@@ -1069,7 +1065,7 @@ void EngineSimApplication::loadEngine(Engine *engine, Vehicle *vehicle, Transmis
     m_touchStarterHeld = false;
     m_clutchPressure = 0.0;
     m_targetClutchPressure = 0.0;
-    m_brakePedal = 0.0;
+    m_brakePedal.reset();
     m_dynoSpeed = 0.0;
 #if defined(__ANDROID__)
     checkpointAndroidMr("LOAD ENGINE 3/10 | estado antigo destruido; instalando novo engine");
