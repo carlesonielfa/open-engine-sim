@@ -33,7 +33,7 @@ Settings before its first launch.
 | I | Show dyno information |
 | Shift + Space | Clutch |
 | T (hold) | Brake, applied and released progressively |
-| Left / U | Lower / raise clutch pressure gradually |
+| Left / U / Y | Lower / raise / hold clutch pressure gradually (Left was T before the brake) |
 | Up / Down | Change gear |
 | Z / X / C / V / B + scroll | Volume / convolution / HF gain / LF noise / HF noise |
 | N + scroll | Simulation frequency |

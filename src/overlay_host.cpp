@@ -46,7 +46,7 @@ constexpr ControlAction kStartActions[] = {
 constexpr ControlAction kDriveActions[] = {
     {{ "Q", "W", "E", "R" }, 4, "ADJUST THROTTLE", "OR DRAG THROTTLE"},
     {{ "UP", "DOWN", nullptr, nullptr }, 2, "CHANGE GEAR", "OR TAP ARROWS"},
-    {{ "SPACE", nullptr, nullptr, nullptr }, 1, "HOLD CLUTCH", ""},
+    {{ "SPACE", nullptr, nullptr, nullptr }, 1, "HOLD CLUTCH", "OR LEFT / U TO ADJUST"},
     {{ "T", nullptr, nullptr, nullptr }, 1, "BRAKE", "HOLD TO BRAKE"},
 };
 
