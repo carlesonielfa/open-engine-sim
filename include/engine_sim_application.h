@@ -1,6 +1,7 @@
 #ifndef ATG_ENGINE_SIM_ENGINE_SIM_APPLICATION_H
 #define ATG_ENGINE_SIM_ENGINE_SIM_APPLICATION_H
 
+#include "brake_pedal.h"
 #include "geometry_generator.h"
 #include "simulator.h"
 #include "engine.h"
@@ -109,6 +110,7 @@ class EngineSimApplication {
         void toggleFullscreen();
         void showControlsOverlay();
         void showEnginePickerOverlay();
+        void requestExternalEnginePicker();
         void changeGear(int direction);
         void setTouchStarterHeld(bool held);
         void setTouchThrottle(double value, bool held);
@@ -132,6 +134,7 @@ class EngineSimApplication {
 
         double m_clutchPressure = 1.0;
         double m_targetClutchPressure = 1.0;
+        BrakePedal m_brakePedal;
         int m_lastMouseWheel = 0;
 
     protected:
@@ -199,6 +202,19 @@ class EngineSimApplication {
         float m_averageFramerate = 60.0f;
         std::uint64_t m_lastTick = 0;
         std::uint64_t m_lastRenderTick = 0;
+#if defined(__ANDROID__)
+        std::uint64_t m_lastPerfReportTick = 0;
+        std::uint64_t m_lastEnginePickerPollTick = 0;
+        std::uint64_t m_mrDiagnosticUntilTick = 0;
+        std::string m_mrDiagnosticMessage;
+        bool m_externalEnginePickerPending = false;
+        float m_lastProcessMs = 0.0f;
+        float m_lastRenderMs = 0.0f;
+        int m_postLoadProbeTicks = 0;
+        int m_postLoadTickNumber = 0;
+        bool m_postLoadFirstProcessDone = false;
+        bool m_postLoadFirstRenderDone = false;
+#endif
 
 #ifdef ATG_ENGINE_SIM_VIDEO_CAPTURE
         atg_dtv::Encoder m_encoder;

@@ -32,6 +32,14 @@ class Vehicle {
         inline void resetTravelledDistance() { m_travelledDistance = 0; }
         double linearForceToVirtualTorque(double force) const;
 
+        // Service brake. The input is a 0..1 pedal position; the resulting
+        // force acts at the contact patch and is converted to the driveline
+        // through linearForceToVirtualTorque, so it respects the current gear
+        // and differential ratio. Peak deceleration is capped at roughly 1 g.
+        void setBrakeInput(double input);
+        inline double getBrakeInput() const { return m_brakeInput; }
+        double getBrakeForce() const;
+
     protected:
         atg_scs::RigidBody *m_rotatingMass;
 
@@ -42,6 +50,7 @@ class Vehicle {
         double m_tireRadius;
         double m_travelledDistance;
         double m_rollingResistance;
+        double m_brakeInput = 0.0;
 };
 
 #endif /* ATG_ENGINE_SIM_VEHICLE_H */

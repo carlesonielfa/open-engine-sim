@@ -49,3 +49,12 @@ double Vehicle::linearForceToVirtualTorque(double force) const {
         std::sqrt(m_rotatingMass->I / m_mass);
     return rotationToKineticRatio * force;
 }
+
+void Vehicle::setBrakeInput(double input) {
+    m_brakeInput = std::isfinite(input) ? std::fmin(1.0, std::fmax(0.0, input)) : 0.0;
+}
+
+double Vehicle::getBrakeForce() const {
+    constexpr double maxBrakeDeceleration = 9.80665; // ~1 g
+    return m_brakeInput * m_mass * maxBrakeDeceleration;
+}

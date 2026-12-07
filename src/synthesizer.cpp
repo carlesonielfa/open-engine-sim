@@ -29,6 +29,11 @@ Synthesizer::Synthesizer() {
     m_inputSamplesRead = 0;
 
     m_audioBufferSize = 0;
+    m_renderScratch = nullptr;
+    m_dspJumpPeak = 0;
+    m_dspPreviousSample = 0;
+    m_dspHasPreviousSample = false;
+
 
     m_inputSampleRate = 0.0;
     m_audioSampleRate = 0.0;
@@ -78,6 +83,7 @@ void Synthesizer::initialize(const Parameters &p) {
     m_audioBufferedSamples = 0;
 
     m_audioBuffer.initialize(p.audioBufferSize);
+    m_renderScratch = new int16_t[p.audioBufferSize];
     m_inputChannels = new InputChannel[p.inputChannelCount];
     for (int i = 0; i < p.inputChannelCount; ++i) {
         m_inputChannels[i].transferBuffer = new float[p.inputBufferSize];
@@ -165,7 +171,12 @@ bool Synthesizer::pumpAudioRendering() {
         return false;
     }
 
+    #if defined(__ANDROID__)
+    // Give the convolution worker enough PCM headroom to survive CPU spikes.
+    constexpr int outputLeadSamples = 16384;
+#else
     constexpr int outputLeadSamples = 1024;
+#endif
     const int targetOutputSamples = std::min(outputLeadSamples, m_audioBufferSize - 1);
     const int n = std::min(
         std::max(0, targetOutputSamples - m_audioBufferedSamples.load()),
@@ -185,6 +196,16 @@ bool Synthesizer::pumpAudioRendering() {
         parameters = m_audioParameters;
     }
     std::lock_guard<std::mutex> renderLock(m_renderLock);
+    // These parameters are constant for the whole rendered block. Updating the
+    // leveler once here avoids three stores for every 44.1 kHz output sample.
+#if defined(__ANDROID__)
+    const float safeVolume = std::max(1.0f, std::abs(parameters.volume));
+    m_levelingFilter.p_target = std::min(parameters.levelerTarget, 22000.0f / safeVolume);
+#else
+    m_levelingFilter.p_target = parameters.levelerTarget;
+#endif
+    m_levelingFilter.p_maxLevel = parameters.levelerMaxGain;
+    m_levelingFilter.p_minLevel = parameters.levelerMinGain;
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_filters[i].airNoiseLowPass.setCutoffFrequency(
             static_cast<float>(parameters.airNoiseFrequencyCutoff), m_audioSampleRate);
@@ -210,6 +231,8 @@ void Synthesizer::discardAudioOutput() {
 
 void Synthesizer::destroy() {
     m_audioBuffer.destroy();
+    delete[] m_renderScratch;
+    m_renderScratch = nullptr;
 
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_inputChannels[i].data.destroy();
@@ -341,7 +364,12 @@ void Synthesizer::renderAudio() {
     std::unique_lock<std::mutex> inputLock(m_inputLock);
     // A second, modest reservoir decouples the render worker from the device
     // queue without adding a perceptible control-to-sound delay.
+    #if defined(__ANDROID__)
+    // Give the convolution worker enough PCM headroom to survive CPU spikes.
+    constexpr int outputLeadSamples = 16384;
+#else
     constexpr int outputLeadSamples = 1024;
+#endif
     const int targetOutputSamples = std::min(outputLeadSamples, m_audioBufferSize - 1);
 
     m_cv0.wait(inputLock, [this, outputLeadSamples] {
@@ -370,17 +398,32 @@ void Synthesizer::renderAudio() {
         parameters = m_audioParameters;
     }
     std::lock_guard<std::mutex> renderLock(m_renderLock);
+    // These parameters are constant for the whole rendered block. Updating the
+    // leveler once here avoids three stores for every 44.1 kHz output sample.
+#if defined(__ANDROID__)
+    const float safeVolume = std::max(1.0f, std::abs(parameters.volume));
+    m_levelingFilter.p_target = std::min(parameters.levelerTarget, 22000.0f / safeVolume);
+#else
+    m_levelingFilter.p_target = parameters.levelerTarget;
+#endif
+    m_levelingFilter.p_maxLevel = parameters.levelerMaxGain;
+    m_levelingFilter.p_minLevel = parameters.levelerMinGain;
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_filters[i].airNoiseLowPass.setCutoffFrequency(
             static_cast<float>(parameters.airNoiseFrequencyCutoff), m_audioSampleRate);
         m_filters[i].jitterFilter.setJitterScale(parameters.inputSampleNoise);
     }
 
+    // Convolution is the expensive part. Never hold the output mutex while
+    // doing it: the SDL device callback needs that mutex to consume ready PCM.
+    // Render into preallocated scratch first, then publish the completed block
+    // to the ring buffer in one short critical section.
+    for (int i = 0; i < n; ++i) {
+        m_renderScratch[i] = renderAudio(i, parameters);
+    }
     {
         std::lock_guard<std::mutex> outputLock(m_lock0);
-        for (int i = 0; i < n; ++i) {
-            m_audioBuffer.write(renderAudio(i, parameters));
-        }
+        for (int i = 0; i < n; ++i) m_audioBuffer.write(m_renderScratch[i]);
         m_audioBufferedSamples = static_cast<int>(m_audioBuffer.size());
     }
 
@@ -444,13 +487,13 @@ int16_t Synthesizer::renderAudio(int inputSample, const AudioParameters &paramet
         const float f = f_in - f_dc;
         const float f_p = m_filters[i].derivative.f(f_in);
 
-#if defined(__EMSCRIPTEN__)
+// rand() may serialize through libc's global RNG and is called at audio rate.
+        // The synthesizer already owns an independent xorshift state, so use it
+        // on every platform. This preserves the intended white-noise component
+        // without contending with other threads.
         const float noise = audioRandom(m_audioNoiseState);
-#else
-        const float noise = 2.0 * ((double)rand() / RAND_MAX) - 1.0;
-#endif
         const float r =
-            m_filters->airNoiseLowPass.fast_f(noise);
+            m_filters[i].airNoiseLowPass.fast_f(noise);
         const float r_mixed =
             airNoise * r + (1 - airNoise);
 
@@ -473,17 +516,37 @@ int16_t Synthesizer::renderAudio(int inputSample, const AudioParameters &paramet
 
     signal = m_antialiasing.fast_f(signal);
 
-    m_levelingFilter.p_target = parameters.levelerTarget;
-    m_levelingFilter.p_maxLevel = parameters.levelerMaxGain;
-    m_levelingFilter.p_minLevel = parameters.levelerMinGain;
-    const float v_leveled = m_levelingFilter.f(signal) * parameters.volume;
-    int r_int = std::lround(v_leveled);
-    if (r_int > INT16_MAX) {
-        r_int = INT16_MAX;
+    float v_leveled = m_levelingFilter.f(signal) * parameters.volume;
+#if defined(__ANDROID__)
+    // Mobile output is intentionally conservative. The old adaptive gain stage
+    // could move rapidly around combustion transients; fixed headroom preserves
+    // waveform continuity and leaves the Android mixer room to work.
+    v_leveled *= 0.72f;
+#endif
+        int r_int = std::lround(v_leveled);
+    if (r_int > INT16_MAX) r_int = INT16_MAX;
+    else if (r_int < INT16_MIN) r_int = INT16_MIN;
+
+#if defined(__ANDROID__)
+    // Diagnostic only: detect an abnormally large one-sample discontinuity
+    // after synthesis/convolution, before SDL ever sees the PCM. Do not alter
+    // the sample; this build is meant to locate the source of the audible tick.
+    const int16_t currentSample = static_cast<int16_t>(r_int);
+    if (m_dspHasPreviousSample) {
+        const int jump = std::abs(static_cast<int>(currentSample)
+            - static_cast<int>(m_dspPreviousSample));
+        constexpr int dspJumpThreshold = 12000;
+        if (jump >= dspJumpThreshold) {
+            int previousPeak = m_dspJumpPeak.load(std::memory_order_relaxed);
+            while (jump > previousPeak
+                && !m_dspJumpPeak.compare_exchange_weak(
+                    previousPeak, jump,
+                    std::memory_order_release, std::memory_order_relaxed)) {}
+        }
     }
-    else if (r_int < INT16_MIN) {
-        r_int = INT16_MIN;
-    }
+    m_dspPreviousSample = currentSample;
+    m_dspHasPreviousSample = true;
+#endif
 
     return static_cast<int16_t>(r_int);
 }
